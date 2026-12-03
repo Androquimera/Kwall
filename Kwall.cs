@@ -24,9 +24,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Kwall")]
 [assembly: AssemblyProduct("Kwall")]
 [assembly: AssemblyDescription("Trocador leve de papel de parede para Windows")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyInformationalVersion("1.3.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyInformationalVersion("1.3.1")]
 
 namespace Kwall
 {
@@ -48,6 +48,12 @@ namespace Kwall
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr janela);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr janela, out uint processo);
 
         [DllImport("kernel32.dll")]
         public static extern bool AttachConsole(int processo);
@@ -888,10 +894,12 @@ namespace Kwall
         readonly Config cfg;
         readonly NotifyIcon icone;
         readonly System.Windows.Forms.Timer relogio;
+        readonly System.Windows.Forms.Timer vigiaMenu;
         readonly SynchronizationContext linhaPrincipal;
         readonly RandomNumberGenerator sorte = RandomNumberGenerator.Create();
         readonly EventWaitHandle eventoMenu;
         readonly RegisteredWaitHandle esperaMenu;
+        readonly uint processoAtual;
         readonly bool teste;   // em autoteste nao mexe no papel de parede de verdade
 
         List<string> ordem = new List<string>();
@@ -899,6 +907,7 @@ namespace Kwall
         int trocando;              // trava simples: 0 livre, 1 ocupado
         int reaplicar;             // guarda o ultimo pedido feito durante uma troca
         int liberado;
+        DateTime menuAbertoEm;
         string erroUltimo = "";
 
         ToolStripMenuItem itemAtual, itemPausar, itemAleatorio, itemSequencia, itemSubpastas;
@@ -911,6 +920,7 @@ namespace Kwall
         public Bandeja(bool modoTeste, bool abrirMenu)
         {
             teste = modoTeste;
+            processoAtual = (uint)Process.GetCurrentProcess().Id;
             linhaPrincipal = SynchronizationContext.Current;
             cfg = Config.Carregar();
 
@@ -933,6 +943,9 @@ namespace Kwall
 
             relogio = new System.Windows.Forms.Timer();
             relogio.Tick += delegate { Trocar(+1); };
+            vigiaMenu = new System.Windows.Forms.Timer();
+            vigiaMenu.Interval = 100;
+            vigiaMenu.Tick += delegate { FecharMenuSemFoco(); };
 
             Varrer();
             // Comeca de onde parou, sem trocar o wallpaper ja na tela.
@@ -956,7 +969,29 @@ namespace Kwall
             {
                 icone.ContextMenuStrip.Show(Cursor.Position);
                 Nativo.SetForegroundWindow(icone.ContextMenuStrip.Handle);
+                menuAbertoEm = DateTime.UtcNow;
+                vigiaMenu.Start();
             }
+        }
+
+        void FecharMenuSemFoco()
+        {
+            ContextMenuStrip menu = icone.ContextMenuStrip;
+            if (menu == null || !menu.Visible)
+            {
+                vigiaMenu.Stop();
+                return;
+            }
+            if ((DateTime.UtcNow - menuAbertoEm).TotalMilliseconds < 300) return;
+            uint processo;
+            Nativo.GetWindowThreadProcessId(Nativo.GetForegroundWindow(), out processo);
+            if (FocoSaiuDoKwall(processo, processoAtual))
+                menu.Close(ToolStripDropDownCloseReason.AppFocusChange);
+        }
+
+        static bool FocoSaiuDoKwall(uint processoEmFoco, uint processoKwall)
+        {
+            return processoEmFoco != 0 && processoEmFoco != processoKwall;
         }
 
         // ---------- menu ----------
@@ -1703,6 +1738,8 @@ namespace Kwall
         {
             if (Interlocked.Exchange(ref liberado, 1) != 0) return;
             relogio.Stop();
+            vigiaMenu.Stop();
+            vigiaMenu.Dispose();
             esperaMenu.Unregister(null);
             eventoMenu.Dispose();
             sorte.Dispose();
@@ -1941,6 +1978,9 @@ namespace Kwall
             checar(MenuDesktop.Comando(@"C:\Program Files\Kwall\Kwall.exe") ==
                    "\"C:\\Program Files\\Kwall\\Kwall.exe\" --menu",
                    "menu do desktop chama o executavel mesmo com espacos no caminho");
+            checar(FocoSaiuDoKwall(200, 100) &&
+                   !FocoSaiuDoKwall(100, 100) && !FocoSaiuDoKwall(0, 100),
+                   "menu fecha quando o foco passa para outro aplicativo");
 
             r.AppendLine(falhas == 0
                 ? "RESULTADO: todos os testes passaram."

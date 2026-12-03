@@ -57,7 +57,8 @@ Pelo menu do ícone na bandeja:
   **recarregar pasta**
 
 O mesmo menu também pode ser aberto clicando com o botão direito no próprio
-papel de parede e escolhendo **Kwall**.
+papel de parede e escolhendo **Kwall**. Ele fecha normalmente ao clicar de novo
+no desktop ou mudar para outra janela.
 
 O item do topo do menu mostra o nome da imagem atual e a posição no ciclo,
 assim: `paisagem.jpg   (38/185)`.
@@ -137,13 +138,13 @@ O próprio executável carrega a bateria de testes dentro dele:
 ./Kwall.exe --autoteste
 ```
 
-São 34 verificações da lógica de verdade — varredura da pasta, ordenação
+São 35 verificações da lógica de verdade — varredura da pasta, ordenação
 natural, navegação, rodada aleatória persistente, pausa, intervalo, filtro de
 extensão, pastas recentes, memória de enquadramento pela identidade da imagem,
 orientação EXIF, modos de ajuste, ordem distinta entre rodadas, janela entre repetições,
 ordens criptográficas independentes, recuperação de configuração corrompida,
 zoom manual, menu do desktop, enquadramento, cópia de pixels,
-retorno seguro à interface, inicialização e reaplicação
+fechamento do menu ao perder foco, retorno seguro à interface, inicialização e reaplicação
 concorrente. Sai com código 0 se passou e 2 se falhou, e **não mexe no seu papel
 de parede** enquanto testa.
 

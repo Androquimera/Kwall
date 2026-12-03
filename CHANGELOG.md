@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.1 — 03/12/2026
+
+### Corrigido
+
+- O menu aberto pela opção **Kwall** do desktop agora fecha assim que o foco
+  passa para o próprio desktop ou para qualquer outro aplicativo.
+- A mesma regra também cobre o menu aberto pela bandeja, sem interferir em
+  cliques dentro do menu ou de seus submenus.
+
+### Verificado
+
+- O autoteste passou em 35 verificações, incluindo a regra de encerramento do
+  menu quando a janela em primeiro plano pertence a outro processo.
+
 ## 1.3.0 — 03/12/2026
 
 ### Corrigido
