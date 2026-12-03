@@ -50,10 +50,7 @@ namespace Kwall
         public static extern bool SetForegroundWindow(IntPtr janela);
 
         [DllImport("user32.dll")]
-        public static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        public static extern uint GetWindowThreadProcessId(IntPtr janela, out uint processo);
+        public static extern short GetAsyncKeyState(int tecla);
 
         [DllImport("kernel32.dll")]
         public static extern bool AttachConsole(int processo);
@@ -899,7 +896,6 @@ namespace Kwall
         readonly RandomNumberGenerator sorte = RandomNumberGenerator.Create();
         readonly EventWaitHandle eventoMenu;
         readonly RegisteredWaitHandle esperaMenu;
-        readonly uint processoAtual;
         readonly bool teste;   // em autoteste nao mexe no papel de parede de verdade
 
         List<string> ordem = new List<string>();
@@ -907,7 +903,8 @@ namespace Kwall
         int trocando;              // trava simples: 0 livre, 1 ocupado
         int reaplicar;             // guarda o ultimo pedido feito durante uma troca
         int liberado;
-        DateTime menuAbertoEm;
+        int totalImagens;
+        bool mouseLiberadoDepoisDeAbrir;
         string erroUltimo = "";
 
         ToolStripMenuItem itemAtual, itemPausar, itemAleatorio, itemSequencia, itemSubpastas;
@@ -920,7 +917,6 @@ namespace Kwall
         public Bandeja(bool modoTeste, bool abrirMenu)
         {
             teste = modoTeste;
-            processoAtual = (uint)Process.GetCurrentProcess().Id;
             linhaPrincipal = SynchronizationContext.Current;
             cfg = Config.Carregar();
 
@@ -944,8 +940,8 @@ namespace Kwall
             relogio = new System.Windows.Forms.Timer();
             relogio.Tick += delegate { Trocar(+1); };
             vigiaMenu = new System.Windows.Forms.Timer();
-            vigiaMenu.Interval = 100;
-            vigiaMenu.Tick += delegate { FecharMenuSemFoco(); };
+            vigiaMenu.Interval = 50;
+            vigiaMenu.Tick += delegate { FecharMenuAoClicarFora(); };
 
             Varrer();
             // Comeca de onde parou, sem trocar o wallpaper ja na tela.
@@ -969,12 +965,12 @@ namespace Kwall
             {
                 icone.ContextMenuStrip.Show(Cursor.Position);
                 Nativo.SetForegroundWindow(icone.ContextMenuStrip.Handle);
-                menuAbertoEm = DateTime.UtcNow;
+                mouseLiberadoDepoisDeAbrir = false;
                 vigiaMenu.Start();
             }
         }
 
-        void FecharMenuSemFoco()
+        void FecharMenuAoClicarFora()
         {
             ContextMenuStrip menu = icone.ContextMenuStrip;
             if (menu == null || !menu.Visible)
@@ -982,16 +978,37 @@ namespace Kwall
                 vigiaMenu.Stop();
                 return;
             }
-            if ((DateTime.UtcNow - menuAbertoEm).TotalMilliseconds < 300) return;
-            uint processo;
-            Nativo.GetWindowThreadProcessId(Nativo.GetForegroundWindow(), out processo);
-            if (FocoSaiuDoKwall(processo, processoAtual))
+            short esquerdo = Nativo.GetAsyncKeyState(0x01);
+            short direito = Nativo.GetAsyncKeyState(0x02);
+            short meio = Nativo.GetAsyncKeyState(0x04);
+            int estadoMouse = (ushort)esquerdo | (ushort)direito | (ushort)meio;
+            bool pressionado = (estadoMouse & 0x8000) != 0;
+            bool clicou = (estadoMouse & 0x0001) != 0 || pressionado;
+            if (!mouseLiberadoDepoisDeAbrir)
+            {
+                if (!pressionado) mouseLiberadoDepoisDeAbrir = true;
+                return;
+            }
+            if (DeveFecharMenu(mouseLiberadoDepoisDeAbrir, clicou,
+                CursorDentro(menu, Cursor.Position)))
                 menu.Close(ToolStripDropDownCloseReason.AppFocusChange);
         }
 
-        static bool FocoSaiuDoKwall(uint processoEmFoco, uint processoKwall)
+        static bool DeveFecharMenu(bool mouseLiberado, bool clicou, bool cursorDentro)
         {
-            return processoEmFoco != 0 && processoEmFoco != processoKwall;
+            return mouseLiberado && clicou && !cursorDentro;
+        }
+
+        static bool CursorDentro(ToolStripDropDown menu, Point cursor)
+        {
+            if (menu.Visible && menu.Bounds.Contains(cursor)) return true;
+            foreach (ToolStripItem item in menu.Items)
+            {
+                ToolStripDropDownItem submenu = item as ToolStripDropDownItem;
+                if (submenu != null && submenu.HasDropDownItems && submenu.DropDown.Visible &&
+                    CursorDentro(submenu.DropDown, cursor)) return true;
+            }
+            return false;
         }
 
         // ---------- menu ----------
@@ -1096,9 +1113,21 @@ namespace Kwall
         void Atualizar()
         {
             string nome = ArquivoAtual();
+            int progresso = pos + 1;
+            if (cfg.Aleatorio && !string.IsNullOrEmpty(nome))
+            {
+                lock (cfg)
+                {
+                    bool atualJaExibido = cfg.ExibidasNaRodada.Exists(delegate(string p) {
+                        return string.Equals(p, nome, StringComparison.OrdinalIgnoreCase);
+                    });
+                    progresso = ProgressoAleatorio(totalImagens,
+                        cfg.ExibidasNaRodada.Count, atualJaExibido);
+                }
+            }
             itemAtual.Text = string.IsNullOrEmpty(nome)
                 ? (string.IsNullOrEmpty(erroUltimo) ? "(nenhuma imagem na pasta)" : erroUltimo)
-                : Path.GetFileName(nome) + "   (" + (pos + 1) + "/" + ordem.Count + ")";
+                : Path.GetFileName(nome) + "   (" + progresso + "/" + totalImagens + ")";
 
             itemPausar.Text = cfg.Pausado ? "Re&tomar" : "&Pausar";
             itemAleatorio.Checked = cfg.Aleatorio;
@@ -1125,6 +1154,11 @@ namespace Kwall
             bool deveCorrer = !cfg.Pausado && ordem.Count > 1;
             relogio.Interval = Math.Max(5, cfg.Intervalo) * 1000;
             relogio.Enabled = deveCorrer;
+        }
+
+        static int ProgressoAleatorio(int total, int exibidas, bool atualJaExibido)
+        {
+            return Math.Min(total, exibidas + (atualJaExibido ? 0 : 1));
         }
 
         // ---------- lista de imagens ----------
@@ -1268,6 +1302,7 @@ namespace Kwall
             catch (Exception e) { erroUltimo = "(erro ao ler a pasta: " + e.Message + ")"; }
 
             achados.Sort(new OrdemNatural());
+            totalImagens = achados.Count;
             lock (cfg)
             {
               if (cfg.Aleatorio)
@@ -1978,9 +2013,13 @@ namespace Kwall
             checar(MenuDesktop.Comando(@"C:\Program Files\Kwall\Kwall.exe") ==
                    "\"C:\\Program Files\\Kwall\\Kwall.exe\" --menu",
                    "menu do desktop chama o executavel mesmo com espacos no caminho");
-            checar(FocoSaiuDoKwall(200, 100) &&
-                   !FocoSaiuDoKwall(100, 100) && !FocoSaiuDoKwall(0, 100),
-                   "menu fecha quando o foco passa para outro aplicativo");
+            checar(DeveFecharMenu(true, true, false) &&
+                   !DeveFecharMenu(false, true, false) &&
+                   !DeveFecharMenu(true, true, true),
+                   "menu fecha apenas depois de um novo clique fora dele");
+            checar(ProgressoAleatorio(335, 244, false) == 245 &&
+                   ProgressoAleatorio(335, 245, true) == 245,
+                   "contador aleatorio usa o total real da pasta");
 
             r.AppendLine(falhas == 0
                 ? "RESULTADO: todos os testes passaram."

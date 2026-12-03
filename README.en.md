@@ -55,7 +55,10 @@ screen fit modes, manual framing with mouse-wheel zoom and **←/→** navigatio
 recent folders, subfolders, and folder reload.
 The same controls are available from the **Kwall** entry in the desktop
 background context menu. The menu closes normally when the user clicks the
-desktop again or switches to another window.
+desktop again or clicks another window.
+
+The current-image counter always uses the collection's full size, not the
+shrinking number of files still pending in the active round.
 
 Supported formats: JPG, JPEG, JFIF, PNG, BMP, GIF, TIF, TIFF, and DIB.
 
@@ -87,7 +90,7 @@ Run the built-in test suite with:
 ./Kwall.exe --autoteste
 ```
 
-The current source passes 35 checks covering folder scanning, natural order,
+The current source passes 36 checks covering folder scanning, natural order,
 navigation, distinct consecutive rounds, cross-round spacing, recent folders, EXIF orientation, fit
 modes, independent cryptographic shuffles, crash recovery, manual zoom, desktop
 controls, focus-loss dismissal, framing memory, pixel conversion, UI dispatch,

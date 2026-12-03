@@ -4,15 +4,16 @@
 
 ### Corrigido
 
-- O menu aberto pela opção **Kwall** do desktop agora fecha assim que o foco
-  passa para o próprio desktop ou para qualquer outro aplicativo.
-- A mesma regra também cobre o menu aberto pela bandeja, sem interferir em
-  cliques dentro do menu ou de seus submenus.
+- O menu aberto pela opção **Kwall** do desktop agora espera a liberação do
+  clique que o abriu e fecha somente quando ocorre um novo clique fora dele ou
+  de seus submenus.
+- O contador do menu passa a mostrar o progresso sobre o total real de imagens
+  da pasta, em vez do tamanho decrescente da fila ainda pendente.
 
 ### Verificado
 
-- O autoteste passou em 35 verificações, incluindo a regra de encerramento do
-  menu quando a janela em primeiro plano pertence a outro processo.
+- O autoteste passou em 36 verificações, incluindo clique externo sem
+  fechamento prematuro e o total estável da coleção no contador.
 
 ## 1.3.0 — 03/12/2026
 

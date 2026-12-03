@@ -61,7 +61,7 @@ papel de parede e escolhendo **Kwall**. Ele fecha normalmente ao clicar de novo
 no desktop ou mudar para outra janela.
 
 O item do topo do menu mostra o nome da imagem atual e a posição no ciclo,
-assim: `paisagem.jpg   (38/185)`.
+sempre usando o total real da pasta, assim: `paisagem.jpg   (38/335)`.
 
 No modo aleatório ele usa o gerador criptográfico do Windows para embaralhar a
 lista inteira e percorre até o fim antes de
@@ -138,7 +138,7 @@ O próprio executável carrega a bateria de testes dentro dele:
 ./Kwall.exe --autoteste
 ```
 
-São 35 verificações da lógica de verdade — varredura da pasta, ordenação
+São 36 verificações da lógica de verdade — varredura da pasta, ordenação
 natural, navegação, rodada aleatória persistente, pausa, intervalo, filtro de
 extensão, pastas recentes, memória de enquadramento pela identidade da imagem,
 orientação EXIF, modos de ajuste, ordem distinta entre rodadas, janela entre repetições,
