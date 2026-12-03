@@ -36,8 +36,10 @@ whole folder as one round before repeating anything.
   finishes the round before starting another one.
 - **Rounds survive restarts.** Closing, reopening, or rescanning the folder does
   not discard the remaining sequence.
-- **Per-image framing.** Drag a wallpaper into the right position once;
-  Kwall remembers it even if the file is renamed, moved, or copied.
+- **Crash-safe state.** Atomic, checksummed saves and an automatic valid backup
+  keep settings, rounds, and per-image adjustments recoverable after a crash.
+- **Per-image framing.** Drag and zoom a wallpaper once; Kwall remembers both
+  even if the file is renamed, moved, or copied.
 - **The previous wallpaper stays visible.** The next image is decoded and
   prepared completely before Windows switches to it.
 - **EXIF orientation is respected.** Images rotated by cameras or Explorer are
@@ -49,7 +51,8 @@ whole folder as one round before repeating anything.
 
 The tray menu provides Next, Previous, Pause/Resume, open current image in
 Explorer, random or sequential order, intervals from 10 seconds to one hour,
-screen fit modes, manual framing, recent folders, subfolders, and folder reload.
+screen fit modes, manual framing with mouse-wheel zoom and **←/→** navigation,
+recent folders, subfolders, and folder reload.
 The same controls are available from the **Kwall** entry in the desktop
 background context menu.
 
@@ -65,7 +68,8 @@ On its first launch, Kwall asks whether it should start automatically with
 Windows. **Yes** registers the current executable; **No** leaves startup disabled
 and the question is not shown again.
 
-Configuration is stored at `%APPDATA%\Kwall\config.txt`.
+Configuration is stored at `%APPDATA%\Kwall\config.txt`, with atomic writes,
+an integrity checksum, and automatic recovery from `config.txt.bak`.
 
 ## Build from source
 
@@ -82,10 +86,10 @@ Run the built-in test suite with:
 ./Kwall.exe --autoteste
 ```
 
-The current source passes 32 checks covering folder scanning, natural order,
+The current source passes 34 checks covering folder scanning, natural order,
 navigation, distinct consecutive rounds, cross-round spacing, recent folders, EXIF orientation, fit
-modes, anti-sequential shuffling, desktop controls, framing memory, pixel conversion,
-UI dispatch, startup paths, and concurrent reapplication. Test
+modes, independent cryptographic shuffles, crash recovery, manual zoom, desktop
+controls, framing memory, pixel conversion, UI dispatch, startup paths, and concurrent reapplication. Test
 mode does not change the user's wallpaper.
 
 ## Support the project

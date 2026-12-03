@@ -24,9 +24,9 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Kwall")]
 [assembly: AssemblyProduct("Kwall")]
 [assembly: AssemblyDescription("Trocador leve de papel de parede para Windows")]
-[assembly: AssemblyVersion("1.2.3.0")]
-[assembly: AssemblyFileVersion("1.2.3.0")]
-[assembly: AssemblyInformationalVersion("1.2.3")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyInformationalVersion("1.3.0")]
 
 namespace Kwall
 {
@@ -71,18 +71,44 @@ namespace Kwall
     {
         public static Rectangle Preencher(Size imagem, Size tela, PointF? posicaoManual)
         {
-            PointF posicao = posicaoManual ?? new PointF(0.5f, 0.5f);
-            float escala = Math.Max(
+            return Manual(imagem, tela,
+                posicaoManual ?? new PointF(0.5f, 0.5f), 1f);
+        }
+
+        public static float ZoomMinimo(Size imagem, Size tela)
+        {
+            float preencher = Math.Max(
                 tela.Width / (float)imagem.Width,
                 tela.Height / (float)imagem.Height);
-            int largura = Math.Max(tela.Width, (int)Math.Ceiling(imagem.Width * escala));
-            int altura = Math.Max(tela.Height, (int)Math.Ceiling(imagem.Height * escala));
+            float ajustar = Math.Min(
+                tela.Width / (float)imagem.Width,
+                tela.Height / (float)imagem.Height);
+            return ajustar / preencher;
+        }
+
+        public static Rectangle Manual(Size imagem, Size tela, PointF posicao, float zoom)
+        {
+            float preencher = Math.Max(
+                tela.Width / (float)imagem.Width,
+                tela.Height / (float)imagem.Height);
+            float minimo = ZoomMinimo(imagem, tela);
+            zoom = Math.Max(minimo, Math.Min(4f, zoom));
+            float escala = preencher * zoom;
+            int largura = Math.Max(1, (int)Math.Ceiling(imagem.Width * escala));
+            int altura = Math.Max(1, (int)Math.Ceiling(imagem.Height * escala));
             float x = Math.Max(0f, Math.Min(1f, posicao.X));
             float y = Math.Max(0f, Math.Min(1f, posicao.Y));
             return new Rectangle(
                 (int)Math.Round((tela.Width - largura) * x),
                 (int)Math.Round((tela.Height - altura) * y),
                 largura, altura);
+        }
+
+        public static float AjustarZoom(Size imagem, Size tela, float atual, int delta)
+        {
+            if (delta == 0) return atual;
+            float fator = delta > 0 ? 1.1f : (1f / 1.1f);
+            return Math.Max(ZoomMinimo(imagem, tela), Math.Min(4f, atual * fator));
         }
     }
 
@@ -223,6 +249,11 @@ namespace Kwall
             new Dictionary<string, PointF>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, PointF> posicoesPorId =
             new Dictionary<string, PointF>(StringComparer.Ordinal);
+        readonly Dictionary<string, float> zooms =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, float> zoomsPorId =
+            new Dictionary<string, float>(StringComparer.Ordinal);
+        static readonly Encoding Utf8SemBom = new UTF8Encoding(false);
 
         public static string Caminho()
         {
@@ -256,107 +287,177 @@ namespace Kwall
 
         public static Config Carregar()
         {
-            Config c = new Config();
+            return CarregarDe(Caminho(), true);
+        }
+
+        static Config CarregarDe(string caminho, bool restaurar)
+        {
+            Config c;
+            if (TentarCarregar(caminho, out c)) return Preparar(c);
+
+            string backup = caminho + ".bak";
+            if (TentarCarregar(backup, out c))
+            {
+                if (restaurar) RestaurarBackup(backup, caminho);
+                return Preparar(c);
+            }
+
+            if (File.Exists(caminho) || File.Exists(backup))
+                Diagnostico.Registrar("configuracao",
+                    new InvalidDataException("A configuracao e sua reserva estao invalidas."));
+            return Preparar(new Config());
+        }
+
+        static bool TentarCarregar(string caminho, out Config c)
+        {
+            c = new Config();
             try
             {
-                string caminho = Caminho();
-                if (!File.Exists(caminho)) return c;
-                foreach (string linha in File.ReadAllLines(caminho, Encoding.UTF8))
+                if (!File.Exists(caminho)) return false;
+                string conteudo = File.ReadAllText(caminho, Encoding.UTF8);
+                if (!IntegridadeValida(conteudo)) return false;
+                bool temPasta = false, temIntervalo = false, temAleatorio = false;
+                string[] linhas = conteudo.Split(new[] { "\r\n", "\n" },
+                    StringSplitOptions.None);
+                foreach (string linha in linhas)
                 {
                     int igual = linha.IndexOf('=');
                     if (igual <= 0) continue;
                     string chave = linha.Substring(0, igual).Trim();
                     string valor = linha.Substring(igual + 1).Trim();
-                    switch (chave)
+                    try
                     {
-                        case "pasta": c.Pasta = valor; break;
-                        case "intervalo": int.TryParse(valor, out c.Intervalo); break;
-                        case "aleatorio": c.Aleatorio = (valor == "1"); break;
-                        case "pausado": c.Pausado = (valor == "1"); break;
-                        case "subpastas": c.Subpastas = (valor == "1"); break;
-                        case "ajuste": int.TryParse(valor, out c.Ajuste); break;
-                        case "atual": c.Atual = valor; break;
-                        case "memoria_exibicao": c.MemoriaExibicao = (valor == "1"); break;
-                        case "randomizacao": int.TryParse(valor, out c.VersaoRandomizacao); break;
-                        case "posicoes_identificadas":
-                            c.PosicoesIdentificadas = (valor == "1"); break;
-                        case "inicio_windows_definido":
-                            c.InicioWindowsDefinido = (valor == "1"); break;
-                        case "iniciar_windows":
-                            c.IniciarWindows = (valor == "1"); break;
-                        case "ordem_aleatoria":
-                            try
-                            {
+                        switch (chave)
+                        {
+                            case "pasta": c.Pasta = valor; temPasta = true; break;
+                            case "intervalo":
+                                temIntervalo = int.TryParse(valor, out c.Intervalo); break;
+                            case "aleatorio":
+                                c.Aleatorio = (valor == "1"); temAleatorio = true; break;
+                            case "pausado": c.Pausado = (valor == "1"); break;
+                            case "subpastas": c.Subpastas = (valor == "1"); break;
+                            case "ajuste": int.TryParse(valor, out c.Ajuste); break;
+                            case "atual": c.Atual = valor; break;
+                            case "memoria_exibicao": c.MemoriaExibicao = (valor == "1"); break;
+                            case "randomizacao": int.TryParse(valor, out c.VersaoRandomizacao); break;
+                            case "posicoes_identificadas":
+                                c.PosicoesIdentificadas = (valor == "1"); break;
+                            case "inicio_windows_definido":
+                                c.InicioWindowsDefinido = (valor == "1"); break;
+                            case "iniciar_windows":
+                                c.IniciarWindows = (valor == "1"); break;
+                            case "ordem_aleatoria":
                                 c.OrdemAleatoria.Add(Encoding.UTF8.GetString(
                                     Convert.FromBase64String(valor)));
-                            }
-                            catch { }
-                            break;
-                        case "exibida":
-                            try
-                            {
+                                break;
+                            case "exibida":
                                 c.ExibidasNaRodada.Add(Encoding.UTF8.GetString(
                                     Convert.FromBase64String(valor)));
-                            }
-                            catch { }
-                            break;
-                        case "recente":
-                            try
-                            {
+                                break;
+                            case "recente":
                                 c.HistoricoRecente.Add(Encoding.UTF8.GetString(
                                     Convert.FromBase64String(valor)));
-                            }
-                            catch { }
-                            break;
-                        case "rodada_anterior":
-                            try
-                            {
+                                break;
+                            case "rodada_anterior":
                                 c.RodadaAnterior.Add(Encoding.UTF8.GetString(
                                     Convert.FromBase64String(valor)));
-                            }
-                            catch { }
-                            break;
-                        case "pasta_recente":
-                            try
-                            {
+                                break;
+                            case "pasta_recente":
                                 c.PastasRecentes.Add(Encoding.UTF8.GetString(
                                     Convert.FromBase64String(valor)));
-                            }
-                            catch { }
-                            break;
-                        case "posicao":
-                            string[] partes = valor.Split('|');
-                            float x, y;
-                            if (partes.Length == 3 &&
-                                float.TryParse(partes[1], NumberStyles.Float,
-                                    CultureInfo.InvariantCulture, out x) &&
-                                float.TryParse(partes[2], NumberStyles.Float,
-                                    CultureInfo.InvariantCulture, out y))
-                            {
-                                string arquivo = Encoding.UTF8.GetString(
-                                    Convert.FromBase64String(partes[0]));
-                                c.posicoes[arquivo] = new PointF(x, y);
-                            }
-                            break;
-                        case "posicao_id":
-                            string[] idPartes = valor.Split('|');
-                            float idX, idY;
-                            if (idPartes.Length == 3 &&
-                                float.TryParse(idPartes[1], NumberStyles.Float,
-                                    CultureInfo.InvariantCulture, out idX) &&
-                                float.TryParse(idPartes[2], NumberStyles.Float,
-                                    CultureInfo.InvariantCulture, out idY))
-                                c.posicoesPorId[idPartes[0]] = new PointF(idX, idY);
-                            break;
+                                break;
+                            case "posicao":
+                                LerPosicao(valor, c.posicoes, true); break;
+                            case "posicao_id":
+                                LerPosicao(valor, c.posicoesPorId, false); break;
+                            case "zoom":
+                                LerZoom(valor, c.zooms, true); break;
+                            case "zoom_id":
+                                LerZoom(valor, c.zoomsPorId, false); break;
+                        }
                     }
+                    catch (Exception e) { Diagnostico.Registrar("linha-configuracao", e); }
                 }
+                return temPasta && temIntervalo && temAleatorio;
             }
-            catch { }
+            catch (Exception e)
+            {
+                Diagnostico.Registrar("carregar-configuracao", e);
+                return false;
+            }
+        }
+
+        static void LerPosicao(string valor, Dictionary<string, PointF> destino,
+            bool caminhoCodificado)
+        {
+            string[] partes = valor.Split('|');
+            float x, y;
+            if (partes.Length != 3 ||
+                !float.TryParse(partes[1], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out x) ||
+                !float.TryParse(partes[2], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out y)) return;
+            string chave = caminhoCodificado
+                ? Encoding.UTF8.GetString(Convert.FromBase64String(partes[0]))
+                : partes[0];
+            destino[chave] = new PointF(x, y);
+        }
+
+        static void LerZoom(string valor, Dictionary<string, float> destino,
+            bool caminhoCodificado)
+        {
+            string[] partes = valor.Split('|');
+            float zoom;
+            if (partes.Length != 2 ||
+                !float.TryParse(partes[1], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out zoom)) return;
+            string chave = caminhoCodificado
+                ? Encoding.UTF8.GetString(Convert.FromBase64String(partes[0]))
+                : partes[0];
+            destino[chave] = zoom;
+        }
+
+        static bool IntegridadeValida(string conteudo)
+        {
+            if (!conteudo.StartsWith("formato=2", StringComparison.Ordinal))
+                return !string.IsNullOrWhiteSpace(conteudo);
+            int indice = conteudo.LastIndexOf("integridade=", StringComparison.Ordinal);
+            if (indice <= 0 || conteudo[indice - 1] != '\n') return false;
+            string esperado = conteudo.Substring(indice + "integridade=".Length)
+                .TrimEnd('\r', '\n');
+            if (esperado.IndexOf('\r') >= 0 || esperado.IndexOf('\n') >= 0) return false;
+            return string.Equals(esperado, Hash(conteudo.Substring(0, indice)),
+                StringComparison.Ordinal);
+        }
+
+        static string Hash(string texto)
+        {
+            using (SHA256 sha = SHA256.Create())
+                return Convert.ToBase64String(sha.ComputeHash(Utf8SemBom.GetBytes(texto)));
+        }
+
+        static void RestaurarBackup(string backup, string caminho)
+        {
+            string temporario = caminho + ".recuperacao";
+            try
+            {
+                File.Copy(backup, temporario, true);
+                if (File.Exists(caminho)) File.Replace(temporario, caminho, null, true);
+                else File.Move(temporario, caminho);
+                Diagnostico.Registrar("configuracao",
+                    new InvalidDataException("Configuracao restaurada automaticamente da reserva valida."));
+            }
+            catch (Exception e) { Diagnostico.Registrar("restaurar-configuracao", e); }
+            finally { try { File.Delete(temporario); } catch { } }
+        }
+
+        static Config Preparar(Config c)
+        {
             if (c.Intervalo < 5) c.Intervalo = 5;
-            if (c.VersaoRandomizacao < 3)
+            if (c.VersaoRandomizacao < 4)
             {
                 c.OrdemAleatoria.Clear();
-                c.VersaoRandomizacao = 3;
+                c.VersaoRandomizacao = 4;
             }
             if (c.HistoricoRecente.Count == 0)
                 c.HistoricoRecente.AddRange(c.ExibidasNaRodada);
@@ -375,74 +476,156 @@ namespace Kwall
 
         public void Salvar()
         {
+            SalvarEm(Caminho());
+        }
+
+        void SalvarEm(string caminho)
+        {
             try
             {
-                StringBuilder sb = new StringBuilder();
-                sb.AppendLine("pasta=" + Pasta);
-                sb.AppendLine("intervalo=" + Intervalo.ToString());
-                sb.AppendLine("aleatorio=" + (Aleatorio ? "1" : "0"));
-                sb.AppendLine("pausado=" + (Pausado ? "1" : "0"));
-                sb.AppendLine("subpastas=" + (Subpastas ? "1" : "0"));
-                sb.AppendLine("ajuste=" + Ajuste.ToString());
-                sb.AppendLine("atual=" + Atual);
-                sb.AppendLine("memoria_exibicao=" + (MemoriaExibicao ? "1" : "0"));
-                sb.AppendLine("randomizacao=" + VersaoRandomizacao.ToString());
-                sb.AppendLine("posicoes_identificadas=" +
-                    (PosicoesIdentificadas ? "1" : "0"));
-                sb.AppendLine("inicio_windows_definido=" +
-                    (InicioWindowsDefinido ? "1" : "0"));
-                sb.AppendLine("iniciar_windows=" + (IniciarWindows ? "1" : "0"));
-                foreach (string arquivo in OrdemAleatoria)
-                    sb.AppendLine("ordem_aleatoria=" + Convert.ToBase64String(
-                        Encoding.UTF8.GetBytes(arquivo)));
-                foreach (string arquivo in ExibidasNaRodada)
-                    sb.AppendLine("exibida=" + Convert.ToBase64String(
-                        Encoding.UTF8.GetBytes(arquivo)));
-                foreach (string arquivo in HistoricoRecente)
-                    sb.AppendLine("recente=" + Convert.ToBase64String(
-                        Encoding.UTF8.GetBytes(arquivo)));
-                foreach (string arquivo in RodadaAnterior)
-                    sb.AppendLine("rodada_anterior=" + Convert.ToBase64String(
-                        Encoding.UTF8.GetBytes(arquivo)));
-                foreach (string pasta in PastasRecentes)
-                    sb.AppendLine("pasta_recente=" + Convert.ToBase64String(
-                        Encoding.UTF8.GetBytes(pasta)));
-                foreach (KeyValuePair<string, PointF> p in posicoes)
+                lock (this)
                 {
-                    string arquivo = Convert.ToBase64String(Encoding.UTF8.GetBytes(p.Key));
-                    sb.AppendLine("posicao=" + arquivo + "|" +
-                        p.Value.X.ToString("R", CultureInfo.InvariantCulture) + "|" +
-                        p.Value.Y.ToString("R", CultureInfo.InvariantCulture));
+                    StringBuilder sb = new StringBuilder();
+                    sb.AppendLine("formato=2");
+                    sb.AppendLine("pasta=" + Pasta);
+                    sb.AppendLine("intervalo=" + Intervalo.ToString());
+                    sb.AppendLine("aleatorio=" + (Aleatorio ? "1" : "0"));
+                    sb.AppendLine("pausado=" + (Pausado ? "1" : "0"));
+                    sb.AppendLine("subpastas=" + (Subpastas ? "1" : "0"));
+                    sb.AppendLine("ajuste=" + Ajuste.ToString());
+                    sb.AppendLine("atual=" + Atual);
+                    sb.AppendLine("memoria_exibicao=" + (MemoriaExibicao ? "1" : "0"));
+                    sb.AppendLine("randomizacao=" + VersaoRandomizacao.ToString());
+                    sb.AppendLine("posicoes_identificadas=" +
+                        (PosicoesIdentificadas ? "1" : "0"));
+                    sb.AppendLine("inicio_windows_definido=" +
+                        (InicioWindowsDefinido ? "1" : "0"));
+                    sb.AppendLine("iniciar_windows=" + (IniciarWindows ? "1" : "0"));
+                    foreach (string arquivo in OrdemAleatoria)
+                        sb.AppendLine("ordem_aleatoria=" + Codificar(arquivo));
+                    foreach (string arquivo in ExibidasNaRodada)
+                        sb.AppendLine("exibida=" + Codificar(arquivo));
+                    foreach (string arquivo in HistoricoRecente)
+                        sb.AppendLine("recente=" + Codificar(arquivo));
+                    foreach (string arquivo in RodadaAnterior)
+                        sb.AppendLine("rodada_anterior=" + Codificar(arquivo));
+                    foreach (string pasta in PastasRecentes)
+                        sb.AppendLine("pasta_recente=" + Codificar(pasta));
+                    foreach (KeyValuePair<string, PointF> p in posicoes)
+                        EscreverPosicao(sb, "posicao", Codificar(p.Key), p.Value);
+                    foreach (KeyValuePair<string, PointF> p in posicoesPorId)
+                        EscreverPosicao(sb, "posicao_id", p.Key, p.Value);
+                    foreach (KeyValuePair<string, float> z in zooms)
+                        EscreverZoom(sb, "zoom", Codificar(z.Key), z.Value);
+                    foreach (KeyValuePair<string, float> z in zoomsPorId)
+                        EscreverZoom(sb, "zoom_id", z.Key, z.Value);
+                    string corpo = sb.ToString();
+                    string completo = corpo + "integridade=" + Hash(corpo) +
+                        Environment.NewLine;
+                    GravarAtomico(caminho, completo);
                 }
-                foreach (KeyValuePair<string, PointF> p in posicoesPorId)
-                    sb.AppendLine("posicao_id=" + p.Key + "|" +
-                        p.Value.X.ToString("R", CultureInfo.InvariantCulture) + "|" +
-                        p.Value.Y.ToString("R", CultureInfo.InvariantCulture));
-                File.WriteAllText(Caminho(), sb.ToString(), Encoding.UTF8);
             }
-            catch { }
+            catch (Exception e) { Diagnostico.Registrar("salvar-configuracao", e); }
+        }
+
+        static string Codificar(string valor)
+        {
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(valor));
+        }
+
+        static void EscreverPosicao(StringBuilder sb, string chave,
+            string arquivo, PointF valor)
+        {
+            sb.AppendLine(chave + "=" + arquivo + "|" +
+                valor.X.ToString("R", CultureInfo.InvariantCulture) + "|" +
+                valor.Y.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        static void EscreverZoom(StringBuilder sb, string chave,
+            string arquivo, float valor)
+        {
+            sb.AppendLine(chave + "=" + arquivo + "|" +
+                valor.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        static void GravarAtomico(string caminho, string conteudo)
+        {
+            string temporario = caminho + ".tmp";
+            string backup = caminho + ".bak";
+            Directory.CreateDirectory(Path.GetDirectoryName(caminho));
+            try
+            {
+                using (FileStream arquivo = new FileStream(temporario, FileMode.Create,
+                    FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                using (StreamWriter escritor = new StreamWriter(arquivo, Utf8SemBom))
+                {
+                    escritor.Write(conteudo);
+                    escritor.Flush();
+                    arquivo.Flush(true);
+                }
+                if (File.Exists(caminho))
+                    File.Replace(temporario, caminho, backup, true);
+                else
+                {
+                    File.Move(temporario, caminho);
+                    File.Copy(caminho, backup, true);
+                }
+            }
+            finally { try { File.Delete(temporario); } catch { } }
         }
 
         public PointF? PosicaoDe(string caminho)
         {
-            PointF valor;
-            string identidade;
-            if (posicoes.TryGetValue(caminho, out valor))
+            float zoom;
+            return EnquadramentoDe(caminho, out zoom);
+        }
+
+        public PointF? EnquadramentoDe(string caminho, out float zoom)
+        {
+            PointF posicao;
+            bool temPosicao = posicoes.TryGetValue(caminho, out posicao);
+            bool temZoom = zooms.TryGetValue(caminho, out zoom);
+            if (!temZoom) zoom = 1f;
+
+            if ((!temPosicao && posicoesPorId.Count > 0) ||
+                (!temZoom && zoomsPorId.Count > 0))
             {
-                identidade = IdentidadeImagem(caminho);
-                if (identidade != null) posicoesPorId[identidade] = valor;
-                return valor;
+                string identidade = IdentidadeImagem(caminho);
+                if (identidade != null)
+                {
+                    PointF posicaoId;
+                    float zoomId;
+                    if (!temPosicao && posicoesPorId.TryGetValue(identidade, out posicaoId))
+                    {
+                        posicao = posicaoId;
+                        posicoes[caminho] = posicao;
+                        temPosicao = true;
+                    }
+                    if (!temZoom && zoomsPorId.TryGetValue(identidade, out zoomId))
+                    {
+                        zoom = zoomId;
+                        zooms[caminho] = zoom;
+                    }
+                }
             }
-            identidade = IdentidadeImagem(caminho);
-            return identidade != null && posicoesPorId.TryGetValue(identidade, out valor)
-                ? (PointF?)valor : null;
+            return temPosicao ? (PointF?)posicao : null;
         }
 
         public void GuardarPosicao(string caminho, PointF valor)
         {
+            GuardarEnquadramento(caminho, valor, 1f);
+        }
+
+        public void GuardarEnquadramento(string caminho, PointF valor, float zoom)
+        {
             posicoes[caminho] = valor;
+            zooms[caminho] = zoom;
             string identidade = IdentidadeImagem(caminho);
-            if (identidade != null) posicoesPorId[identidade] = valor;
+            if (identidade != null)
+            {
+                posicoesPorId[identidade] = valor;
+                zoomsPorId[identidade] = zoom;
+            }
         }
 
         static string IdentidadeImagem(string caminho)
@@ -481,23 +664,65 @@ namespace Kwall
                     PastasRecentes.RemoveAt(i);
             PastasRecentes.Insert(0, pasta);
         }
+
+        public static bool TestarRecuperacao()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "Kwall-teste-" +
+                Guid.NewGuid().ToString("N"));
+            string caminho = Path.Combine(dir, "config.txt");
+            string imagem = Path.Combine(dir, "imagem.bin");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(imagem, "imagem de teste", Utf8SemBom);
+                Config original = new Config();
+                original.Pasta = dir;
+                original.Intervalo = 15;
+                original.InicioWindowsDefinido = true;
+                original.IniciarWindows = true;
+                original.GuardarEnquadramento(imagem,
+                    new PointF(0.2f, 0.8f), 1.35f);
+                original.SalvarEm(caminho);
+                original.Intervalo = 20;
+                original.SalvarEm(caminho);
+                File.WriteAllText(caminho, "", Utf8SemBom);
+
+                Config recuperada = CarregarDe(caminho, false);
+                float zoom;
+                PointF? posicao = recuperada.EnquadramentoDe(imagem, out zoom);
+                return recuperada.InicioWindowsDefinido && recuperada.IniciarWindows &&
+                    recuperada.Intervalo == 15 && posicao.HasValue &&
+                    posicao.Value == new PointF(0.2f, 0.8f) &&
+                    Math.Abs(zoom - 1.35f) < 0.001f;
+            }
+            catch { return false; }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+                catch { }
+            }
+        }
     }
 
     sealed class EditorPosicao : Form
     {
-        readonly Image imagem;
+        Image imagem;
         PointF posicao;
+        float zoom;
         Point ultimoMouse;
         bool arrastando;
         readonly Button aplicar;
         readonly Button cancelar;
 
         public PointF Posicao { get { return posicao; } }
+        public float Zoom { get { return zoom; } }
+        public event Action<int> Navegar;
 
-        public EditorPosicao(Image imagemAtual, PointF posicaoAtual)
+        public EditorPosicao(Image imagemAtual, PointF posicaoAtual, float zoomAtual)
         {
             imagem = imagemAtual;
             posicao = posicaoAtual;
+            zoom = zoomAtual;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Bounds = Screen.PrimaryScreen.Bounds;
@@ -568,7 +793,7 @@ namespace Kwall
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            Rectangle destino = Enquadramento.Preencher(imagem.Size, ClientSize, posicao);
+            Rectangle destino = Enquadramento.Manual(imagem.Size, ClientSize, posicao, zoom);
             e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
             e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             e.Graphics.DrawImage(imagem, destino);
@@ -577,7 +802,8 @@ namespace Kwall
             using (Brush fundo = new SolidBrush(Color.FromArgb(185, 18, 18, 20)))
                 e.Graphics.FillRectangle(fundo, faixa);
             using (Brush texto = new SolidBrush(Color.White))
-                e.Graphics.DrawString("Arraste a imagem para escolher o enquadramento  •  Enter aplica  •  Esc cancela",
+                e.Graphics.DrawString("Arraste para posicionar  •  Rodinha: zoom  •  ←/→: anterior/próximo  •  Enter: aplicar  •  Esc: cancelar" +
+                    "  •  Zoom " + Math.Round(zoom * 100f).ToString() + "%",
                     SystemFonts.MessageBoxFont, texto, new PointF(24, ClientSize.Height - 50));
         }
 
@@ -594,14 +820,16 @@ namespace Kwall
         {
             base.OnMouseMove(e);
             if (!arrastando) return;
-            Rectangle r = Enquadramento.Preencher(imagem.Size, ClientSize, posicao);
-            int x = Math.Max(ClientSize.Width - r.Width,
-                Math.Min(0, r.X + e.X - ultimoMouse.X));
-            int y = Math.Max(ClientSize.Height - r.Height,
-                Math.Min(0, r.Y + e.Y - ultimoMouse.Y));
+            Rectangle r = Enquadramento.Manual(imagem.Size, ClientSize, posicao, zoom);
+            int sobraX = ClientSize.Width - r.Width;
+            int sobraY = ClientSize.Height - r.Height;
+            int x = Math.Max(Math.Min(0, sobraX),
+                Math.Min(Math.Max(0, sobraX), r.X + e.X - ultimoMouse.X));
+            int y = Math.Max(Math.Min(0, sobraY),
+                Math.Min(Math.Max(0, sobraY), r.Y + e.Y - ultimoMouse.Y));
             posicao = new PointF(
-                r.Width == ClientSize.Width ? 0.5f : x / (float)(ClientSize.Width - r.Width),
-                r.Height == ClientSize.Height ? 0.5f : y / (float)(ClientSize.Height - r.Height));
+                sobraX == 0 ? 0.5f : x / (float)sobraX,
+                sobraY == 0 ? 0.5f : y / (float)sobraY);
             ultimoMouse = e.Location;
             Invalidate();
         }
@@ -611,6 +839,44 @@ namespace Kwall
             base.OnMouseUp(e);
             arrastando = false;
             Capture = false;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            zoom = Enquadramento.AjustarZoom(imagem.Size, ClientSize, zoom, e.Delta);
+            Invalidate();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Left || keyData == Keys.Right)
+            {
+                Action<int> navegar = Navegar;
+                if (navegar != null) navegar(keyData == Keys.Left ? -1 : 1);
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        public void TrocarImagem(Image novaImagem, PointF novaPosicao, float novoZoom)
+        {
+            Image anterior = imagem;
+            imagem = novaImagem;
+            posicao = novaPosicao;
+            zoom = novoZoom;
+            if (anterior != null) anterior.Dispose();
+            Invalidate();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && imagem != null)
+            {
+                imagem.Dispose();
+                imagem = null;
+            }
+            base.Dispose(disposing);
         }
     }
 
@@ -839,71 +1105,20 @@ namespace Kwall
         void Embaralhar(List<string> lista, string evitarNoInicio)
         {
             if (lista.Count < 2) return;
-
-            // A ordem continua aleatoria, mas evita o padrao que o olho humano
-            // reconhece como uma travessia gradual da pasta.
-            List<string> referencia = new List<string>(lista);
-            if (evitarNoInicio != null && IndiceDe(referencia, evitarNoInicio) < 0)
-                referencia.Add(evitarNoInicio);
-            referencia.Sort(new OrdemNatural());
-            Dictionary<string, int> indiceNatural = new Dictionary<string, int>(
-                StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < referencia.Count; i++) indiceNatural[referencia[i]] = i;
-
-            List<string> restantes = new List<string>(lista);
-            for (int i = restantes.Count - 1; i > 0; i--)
+            for (int i = lista.Count - 1; i > 0; i--)
             {
                 int j = Sortear(i + 1);
-                string t = restantes[i]; restantes[i] = restantes[j]; restantes[j] = t;
+                string t = lista[i]; lista[i] = lista[j]; lista[j] = t;
             }
-
-            lista.Clear();
-            int anterior = -1;
-            if (evitarNoInicio != null) indiceNatural.TryGetValue(evitarNoInicio, out anterior);
-            int direcaoAnterior = 0;
-            int passosNaDirecao = 0;
-            int distanciaMinima = Math.Max(2, referencia.Count / 12);
-
-            while (restantes.Count > 0)
+            if (evitarNoInicio != null && string.Equals(lista[0], evitarNoInicio,
+                StringComparison.OrdinalIgnoreCase))
             {
-                List<int> validos = new List<int>();
-                for (int relaxar = 0; relaxar < 3 && validos.Count == 0; relaxar++)
-                {
-                    for (int i = 0; i < restantes.Count; i++)
-                    {
-                        string candidato = restantes[i];
-                        if (lista.Count == 0 && restantes.Count > 1 &&
-                            string.Equals(candidato, evitarNoInicio,
-                                StringComparison.OrdinalIgnoreCase)) continue;
-                        int atual = indiceNatural[candidato];
-                        int direcao = anterior < 0 ? 0 : Math.Sign(atual - anterior);
-                        bool progressaoLonga = direcao != 0 &&
-                            direcao == direcaoAnterior && passosNaDirecao >= 2;
-                        bool perto = anterior >= 0 &&
-                            Math.Abs(atual - anterior) < distanciaMinima;
-                        if ((relaxar >= 1 || !perto) &&
-                            (relaxar >= 2 || !progressaoLonga)) validos.Add(i);
-                    }
-                }
-
-                int escolhido = validos.Count > 0
-                    ? validos[Sortear(validos.Count)] : Sortear(restantes.Count);
-                string proximo = restantes[escolhido];
-                int indice = indiceNatural[proximo];
-                int novaDirecao = anterior < 0 ? 0 : Math.Sign(indice - anterior);
-                if (novaDirecao != 0)
-                {
-                    passosNaDirecao = novaDirecao == direcaoAnterior
-                        ? passosNaDirecao + 1 : 1;
-                    direcaoAnterior = novaDirecao;
-                }
-                lista.Add(proximo);
-                anterior = indice;
-                restantes.RemoveAt(escolhido);
+                int troca = 1 + Sortear(lista.Count - 1);
+                string t = lista[0]; lista[0] = lista[troca]; lista[troca] = t;
             }
         }
 
-        static void AfastarRecentesDoInicio(List<string> lista, List<string> historico)
+        void AfastarRecentesDoInicio(List<string> lista, List<string> historico)
         {
             int alvo = lista.Count / 4;
             if (alvo == 0 || historico.Count == 0) return;
@@ -913,15 +1128,18 @@ namespace Kwall
                 StringComparer.OrdinalIgnoreCase);
             for (int i = historico.Count - 1; i >= 0 && recentes.Count < alvo; i--)
                 if (disponiveis.Contains(historico[i])) recentes.Add(historico[i]);
-            int janela = recentes.Count;
-            for (int i = 0; i < janela; i++)
-            {
-                if (!recentes.Contains(lista[i])) continue;
-                int troca = janela;
-                while (troca < lista.Count && recentes.Contains(lista[troca])) troca++;
-                if (troca >= lista.Count) break;
-                string temporario = lista[i]; lista[i] = lista[troca]; lista[troca] = temporario;
-            }
+            List<string> distantes = new List<string>();
+            List<string> cauda = new List<string>();
+            foreach (string arquivo in lista)
+                if (recentes.Contains(arquivo)) cauda.Add(arquivo);
+                else distantes.Add(arquivo);
+            if (distantes.Count < alvo) return;
+            List<string> restante = distantes.GetRange(alvo, distantes.Count - alvo);
+            restante.AddRange(cauda);
+            Embaralhar(restante, null);
+            lista.Clear();
+            lista.AddRange(distantes.GetRange(0, alvo));
+            lista.AddRange(restante);
         }
 
         static bool RodadaDiferente(List<string> candidata, List<string> anterior)
@@ -1015,8 +1233,10 @@ namespace Kwall
             catch (Exception e) { erroUltimo = "(erro ao ler a pasta: " + e.Message + ")"; }
 
             achados.Sort(new OrdemNatural());
-            if (cfg.Aleatorio)
+            lock (cfg)
             {
+              if (cfg.Aleatorio)
+              {
                 bool novaRodada = false;
                 HashSet<string> encontrados = new HashSet<string>(
                     achados, StringComparer.OrdinalIgnoreCase);
@@ -1075,13 +1295,14 @@ namespace Kwall
                     ordem.Add(atual);
                 ordem.AddRange(preservada);
                 if (!teste) cfg.Salvar();
+              }
+              else
+              {
+                  ordem = achados;
+              }
+              pos = IndiceDe(ordem, atual);
+              if (pos < 0) pos = (ordem.Count > 0) ? 0 : -1;
             }
-            else
-            {
-                ordem = achados;
-            }
-            pos = IndiceDe(ordem, atual);
-            if (pos < 0) pos = (ordem.Count > 0) ? 0 : -1;
         }
 
         string ArquivoAtual()
@@ -1094,10 +1315,19 @@ namespace Kwall
 
         void Trocar(int passo)
         {
+            if (!Mover(passo)) return;
+            Aplicar();
+            // Cada troca manual reinicia a contagem, para a proxima automatica
+            // nao chegar logo depois do clique.
+            if (relogio.Enabled) { relogio.Stop(); relogio.Start(); }
+        }
+
+        bool Mover(int passo)
+        {
             if (ordem.Count == 0)
             {
                 Varrer();
-                if (ordem.Count == 0) { Atualizar(); return; }
+                if (ordem.Count == 0) { Atualizar(); return false; }
             }
             else if (ordem.Count == 1)
             {
@@ -1112,7 +1342,7 @@ namespace Kwall
                     // Revarre antes da virada para incluir arquivos novos. No modo
                     // aleatorio, uma nova rodada so nasce depois de esgotar a atual.
                     Varrer();
-                    if (ordem.Count == 0) { Atualizar(); return; }
+                    if (ordem.Count == 0) { Atualizar(); return false; }
                     pos = IndiceDe(ordem, saindo);
                     novo = pos + passo;
                     if (novo >= 0 && novo < ordem.Count)
@@ -1133,10 +1363,7 @@ namespace Kwall
                     pos = novo;
                 }
             }
-            Aplicar();
-            // Cada troca manual reinicia a contagem, para a proxima automatica
-            // nao chegar logo depois do clique.
-            if (relogio.Enabled) { relogio.Stop(); relogio.Start(); }
+            return true;
         }
 
         void Aplicar()
@@ -1162,8 +1389,9 @@ namespace Kwall
                 try
                 {
                     PointF? posicaoManual;
-                    lock (cfg) { posicaoManual = cfg.PosicaoDe(caminho); }
-                    Definir(caminho, ajuste, posicaoManual);
+                    float zoomManual;
+                    lock (cfg) { posicaoManual = cfg.EnquadramentoDe(caminho, out zoomManual); }
+                    Definir(caminho, ajuste, posicaoManual, zoomManual);
                     lock (cfg)
                     {
                         cfg.Atual = caminho;
@@ -1194,7 +1422,8 @@ namespace Kwall
             return Interlocked.Exchange(ref reaplicar, 0) == 1;
         }
 
-        static void Definir(string caminho, int ajuste, PointF? posicaoManual)
+        static void Definir(string caminho, int ajuste, PointF? posicaoManual,
+            float zoomManual)
         {
             // Dois slots: nunca sobrescrever o arquivo que o Windows esta exibindo.
             string dir = Path.Combine(Environment.GetFolderPath(
@@ -1215,7 +1444,8 @@ namespace Kwall
                 if (ajuste == Ajuste.Preencher)
                 {
                     tamanho = Screen.PrimaryScreen.Bounds.Size;
-                    destino = Enquadramento.Preencher(imagem.Size, tamanho, posicaoManual);
+                    destino = Enquadramento.Manual(imagem.Size, tamanho,
+                        posicaoManual ?? new PointF(0.5f, 0.5f), zoomManual);
                     ajusteEfetivo = Ajuste.Centralizar;
                 }
                 using (Bitmap bmp = new Bitmap(tamanho.Width, tamanho.Height,
@@ -1305,25 +1535,77 @@ namespace Kwall
         {
             string caminho = ArquivoAtual();
             if (string.IsNullOrEmpty(caminho) || !File.Exists(caminho)) return;
+            string caminhoOriginal = caminho;
+            bool relogioCorria = relogio.Enabled;
+            relogio.Stop();
             try
             {
-                using (Image arquivo = Image.FromFile(caminho))
+                float zoom;
+                PointF? posicaoManual;
+                lock (cfg) { posicaoManual = cfg.EnquadramentoDe(caminho, out zoom); }
+                using (EditorPosicao editor = new EditorPosicao(
+                    CarregarImagemEditor(caminho),
+                    posicaoManual ?? new PointF(0.5f, 0.5f), zoom))
                 {
-                    Orientar(arquivo);
-                    using (Bitmap imagem = new Bitmap(arquivo))
-                    using (EditorPosicao editor = new EditorPosicao(imagem,
-                        cfg.PosicaoDe(caminho) ?? new PointF(0.5f, 0.5f)))
+                    editor.Navegar += delegate(int passo)
                     {
-                        if (editor.ShowDialog() != DialogResult.OK) return;
-                        cfg.GuardarPosicao(caminho, editor.Posicao);
+                        lock (cfg)
+                        {
+                            cfg.GuardarEnquadramento(caminho, editor.Posicao, editor.Zoom);
+                            cfg.Salvar();
+                        }
+                        string anterior = caminho;
+                        if (!Mover(passo)) return;
+                        string proximo = ArquivoAtual();
+                        if (string.IsNullOrEmpty(proximo) || !File.Exists(proximo)) return;
+                        try
+                        {
+                            Bitmap nova = CarregarImagemEditor(proximo);
+                            float novoZoom;
+                            PointF? novaPosicao;
+                            lock (cfg)
+                                novaPosicao = cfg.EnquadramentoDe(proximo, out novoZoom);
+                            caminho = proximo;
+                            editor.TrocarImagem(nova,
+                                novaPosicao ?? new PointF(0.5f, 0.5f), novoZoom);
+                        }
+                        catch (Exception e)
+                        {
+                            int indiceAnterior = IndiceDe(ordem, anterior);
+                            if (indiceAnterior >= 0) pos = indiceAnterior;
+                            Diagnostico.Registrar("navegar-editor", e);
+                        }
+                    };
+                    if (editor.ShowDialog() != DialogResult.OK)
+                    {
+                        int original = IndiceDe(ordem, caminhoOriginal);
+                        if (original >= 0) pos = original;
+                        return;
+                    }
+                    lock (cfg)
+                    {
+                        cfg.GuardarEnquadramento(caminho, editor.Posicao, editor.Zoom);
+                        cfg.Ajuste = Ajuste.Preencher;
+                        cfg.Salvar();
                     }
                 }
-                cfg.Ajuste = Ajuste.Preencher;
-                cfg.Salvar();
                 Aplicar();
-                Atualizar();
             }
             catch (Exception e) { Avisar("(erro no ajuste manual: " + e.Message + ")"); }
+            finally
+            {
+                Atualizar();
+                if (!relogioCorria || cfg.Pausado) relogio.Stop();
+            }
+        }
+
+        static Bitmap CarregarImagemEditor(string caminho)
+        {
+            using (Image arquivo = Image.FromFile(caminho))
+            {
+                Orientar(arquivo);
+                return new Bitmap(arquivo);
+            }
         }
 
         void Avisar(string mensagem)
@@ -1493,26 +1775,14 @@ namespace Kwall
 
             List<string> antiSequencia = new List<string>();
             for (int i = 0; i < 120; i++) antiSequencia.Add("foto-" + i + ".png");
-            Embaralhar(antiSequencia, null);
-            List<string> referenciaNatural = new List<string>(antiSequencia);
-            referenciaNatural.Sort(new OrdemNatural());
-            Dictionary<string, int> posicaoNatural = new Dictionary<string, int>();
-            for (int i = 0; i < referenciaNatural.Count; i++)
-                posicaoNatural[referenciaNatural[i]] = i;
-            int direcaoAnteriorTeste = 0, passosTeste = 0, maiorProgressao = 1;
-            int vizinhas = 0;
-            for (int i = 1; i < antiSequencia.Count; i++)
+            HashSet<string> ordensGeradas = new HashSet<string>(StringComparer.Ordinal);
+            for (int tentativa = 0; tentativa < 16; tentativa++)
             {
-                int salto = posicaoNatural[antiSequencia[i]] -
-                    posicaoNatural[antiSequencia[i - 1]];
-                if (Math.Abs(salto) < referenciaNatural.Count / 12) vizinhas++;
-                int direcao = Math.Sign(salto);
-                passosTeste = direcao == direcaoAnteriorTeste ? passosTeste + 1 : 1;
-                direcaoAnteriorTeste = direcao;
-                maiorProgressao = Math.Max(maiorProgressao, passosTeste + 1);
+                Embaralhar(antiSequencia, null);
+                ordensGeradas.Add(string.Join("\n", antiSequencia.ToArray()));
             }
-            checar(maiorProgressao <= 4 && vizinhas < antiSequencia.Count / 10,
-                   "modo aleatorio quebra progressoes e vizinhancas da ordem da pasta");
+            checar(ordensGeradas.Count == 16,
+                   "cada embaralhamento criptografico gera uma ordem independente");
 
             List<string> ordemComRecentes = new List<string>();
             List<string> historicoRecente = new List<string>();
@@ -1577,10 +1847,13 @@ namespace Kwall
                 File.Copy(identidadeA, identidadeB, true);
                 Config memoriaImagem = new Config();
                 PointF posicaoImagem = new PointF(0.25f, 0.75f);
-                memoriaImagem.GuardarPosicao(identidadeA, posicaoImagem);
-                PointF? recuperada = memoriaImagem.PosicaoDe(identidadeB);
-                checar(recuperada.HasValue && recuperada.Value == posicaoImagem,
-                       "posicao manual acompanha a identidade da imagem mesmo em outro caminho");
+                memoriaImagem.GuardarEnquadramento(identidadeA, posicaoImagem, 1.4f);
+                float zoomImagem;
+                PointF? recuperada = memoriaImagem.EnquadramentoDe(
+                    identidadeB, out zoomImagem);
+                checar(recuperada.HasValue && recuperada.Value == posicaoImagem &&
+                       Math.Abs(zoomImagem - 1.4f) < 0.001f,
+                       "posicao e zoom acompanham a identidade da imagem em outro caminho");
             }
             finally
             {
@@ -1632,6 +1905,14 @@ namespace Kwall
             checar(padrao == centro && centro.Width == 1824 && centro.X == 0 && centro.Y < 0 &&
                    topo.Y == 0 && fundo.Bottom == 982,
                    "Preencher usa o mesmo centro inicial do editor e alcanca as bordas");
+            Rectangle zoomMenor = Enquadramento.Manual(
+                new Size(3732, 2524), new Size(1824, 982),
+                new PointF(0.5f, 0.5f), 0.5f);
+            checar(zoomMenor.Width <= centro.Width && zoomMenor.Height <= centro.Height &&
+                   zoomMenor.Width <= 1824 && zoomMenor.Height <= 982,
+                   "rodinha reduz o zoom ate mostrar a imagem inteira sem corta-la");
+            checar(Config.TestarRecuperacao(),
+                   "configuracao corrompida recupera inicio, ajustes e zoom da reserva");
             using (Bitmap fonteDpi = new Bitmap(12, 12))
             using (Bitmap copiaDpi = new Bitmap(12, 12))
             {

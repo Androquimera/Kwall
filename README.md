@@ -50,8 +50,9 @@ Pelo menu do ícone na bandeja:
 - **Intervalo** — de 10 segundos a 1 hora
 - **Ajuste na tela** — preencher, ajustar, esticar ou centralizar
 - **Ajustar manualmente** — abre a imagem em tela cheia para você arrastar o
-  enquadramento e escolher exatamente qual parte ficará visível; **Aplicar**
-  salva a posição daquela imagem e **Cancelar** não muda nada
+  enquadramento e escolher exatamente qual parte ficará visível; a rodinha do
+  mouse controla o zoom e as setas **←/→** passam para a imagem anterior ou
+  seguinte sem fechar o editor
 - **Escolher pasta**, **pastas recentes**, **incluir subpastas** e
   **recarregar pasta**
 
@@ -61,18 +62,20 @@ papel de parede e escolhendo **Kwall**.
 O item do topo do menu mostra o nome da imagem atual e a posição no ciclo,
 assim: `paisagem.jpg   (38/185)`.
 
-No modo aleatório ele embaralha a lista inteira e percorre até o fim antes de
+No modo aleatório ele usa o gerador criptográfico do Windows para embaralhar a
+lista inteira e percorre até o fim antes de
 repetir qualquer imagem, em vez de sortear uma por vez. Você vê todas as suas
 imagens, e nenhuma aparece duas vezes antes das outras aparecerem uma. A rodada
 continua do ponto em que parou mesmo se o aplicativo for fechado e aberto de
-novo.
+novo. Uma nova rodada recebe outra ordem independente, mantendo apenas a regra
+de afastar do começo as imagens que acabaram de aparecer.
 
 Formatos: JPG, JPEG, JFIF, PNG, BMP, GIF, TIF, TIFF e DIB.
 
 O modo **Preencher** parte do mesmo enquadramento central mostrado no editor
-manual. Quando você ajusta uma imagem, o Kwall lembra a posição só para
-ela e reutiliza o enquadramento nas próximas vezes, mesmo se o arquivo for
-renomeado, movido ou copiado para outra pasta.
+manual. Quando você ajusta uma imagem, o Kwall lembra a posição e o zoom só para
+ela e reutiliza ambos nas próximas vezes, mesmo se o arquivo for renomeado,
+movido ou copiado para outra pasta.
 
 ---
 
@@ -106,7 +109,9 @@ Inicialização** caso tenha autorizado e apague a pasta.
 ### Onde ficam as configurações
 
 Em `%APPDATA%\Kwall\config.txt`, um arquivo de texto comum, uma opção por
-linha. Dá para editar à mão se preferir.
+linha. A gravação é atômica, verificada por checksum e mantém
+`config.txt.bak` como reserva automática. Se o Windows cair durante uma escrita,
+o Kwall recupera a última cópia íntegra em vez de voltar à primeira execução.
 
 ---
 
@@ -132,11 +137,12 @@ O próprio executável carrega a bateria de testes dentro dele:
 ./Kwall.exe --autoteste
 ```
 
-São 32 verificações da lógica de verdade — varredura da pasta, ordenação
+São 34 verificações da lógica de verdade — varredura da pasta, ordenação
 natural, navegação, rodada aleatória persistente, pausa, intervalo, filtro de
 extensão, pastas recentes, memória de enquadramento pela identidade da imagem,
 orientação EXIF, modos de ajuste, ordem distinta entre rodadas, janela entre repetições,
-antipadrões da ordem natural, menu do desktop, enquadramento, cópia de pixels,
+ordens criptográficas independentes, recuperação de configuração corrompida,
+zoom manual, menu do desktop, enquadramento, cópia de pixels,
 retorno seguro à interface, inicialização e reaplicação
 concorrente. Sai com código 0 se passou e 2 se falhou, e **não mexe no seu papel
 de parede** enquanto testa.

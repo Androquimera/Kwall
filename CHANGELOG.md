@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.3.0 — 03/12/2026
+
+### Corrigido
+
+- A configuração não é mais truncada diretamente durante cada troca. As
+  gravações agora usam arquivo temporário, flush no disco, substituição atômica,
+  checksum de integridade e uma reserva válida em `config.txt.bak`.
+- Se uma tela azul ou queda de energia danificar `config.txt`, o Kwall recupera
+  automaticamente a última cópia íntegra. A escolha de iniciar com o Windows,
+  a rodada, as pastas e os ajustes manuais deixam de voltar ao estado inicial.
+- A escrita do estado é serializada com a atualização da fila, eliminando uma
+  disputa entre a troca em segundo plano e ações feitas pelo menu.
+- O embaralhamento deixa de impor progressões artificiais sobre a ordem natural
+  da pasta. Cada rodada usa um Fisher–Yates independente alimentado pelo gerador
+  criptográfico do Windows, sem repetir arquivos antes de esgotar a coleção.
+- Ao atualizar, somente as imagens ainda pendentes são reembaralhadas: as já
+  exibidas na rodada atual continuam bloqueadas contra repetição.
+
+### Adicionado
+
+- A rodinha do mouse controla o zoom no editor manual, desde a imagem inteira
+  até quatro vezes o preenchimento da tela.
+- As setas **←/→** abrem o wallpaper anterior ou seguinte dentro do mesmo editor;
+  o enquadramento da imagem deixada para trás é salvo antes da navegação.
+- O zoom passa a ser lembrado junto da posição, pelo caminho e pela identidade
+  SHA-256 do conteúdo da imagem.
+
+### Verificado
+
+- O autoteste passou em 34 verificações, incluindo recuperação a partir de uma
+  configuração principal vazia, preservação de início automático, posição e
+  zoom, ordens criptográficas independentes e zoom sem corte da imagem inteira.
+
 ## 1.2.3 — 01/11/2026
 
 ### Corrigido
